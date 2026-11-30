@@ -77,16 +77,31 @@ export function shipCells(ship, size) {
     ship.y+(ship.vertical ? size : 1) <= 10, 'Das Schiff passt hier nicht aufs Brett.');
   return row(size, (_,i) => ship.x+(ship.vertical ? 0 : i) + (ship.y+(ship.vertical ? i : 0))*10);
 }
+export function placeFleetShip(ship, size, occupied) {
+  const cells=shipCells(ship,size);
+  demand(!cells.some(cell=>occupied.includes(cell)), 'Schiffe dürfen sich nicht überlappen.');
+  demand(!cells.some(cell=>occupied.some(other=>Math.abs(cell%10-other%10)<=1 &&
+    Math.abs(Math.floor(cell/10)-Math.floor(other/10))<=1)),
+  'Lass auch diagonal mindestens ein freies Feld zwischen zwei Schiffen.');
+  return cells;
+}
 export function validateFleet(ships) {
   demand(Array.isArray(ships) && ships.length === fleet.length, 'Setze zuerst alle fünf Schiffe.');
-  const cells = ships.map((ship,i) => shipCells(ship,fleet[i]));
-  demand(new Set(cells.flat()).size === cells.flat().length, 'Schiffe dürfen sich nicht überlappen.');
-  return cells;
+  const occupied=[];
+  return ships.map((ship,i)=>{
+    const cells=placeFleetShip(ship,fleet[i],occupied);
+    occupied.push(...cells);
+    return cells;
+  });
 }
 export function view(state, role) {
   if (state.game !== 'ships') return state;
   const other = opponent(role);
-  return {...state, ready:{guest:!!state.fleets.guest,author:!!state.fleets.author},
+  const sunkShips=Object.fromEntries(['guest','author'].map(shooter=>{
+    const hits=new Set(state.shots[shooter].filter(shot=>shot.result!=='miss').map(shot=>shot.cell));
+    return [shooter,(state.fleets[opponent(shooter)]||[]).filter(ship=>ship.every(cell=>hits.has(cell)))];
+  }));
+  return {...state, ready:{guest:!!state.fleets.guest,author:!!state.fleets.author},sunkShips,
     fleets:{[role]:state.fleets[role], [other]:null}};
 }
 function fourWon(board, x, y, role) {
@@ -146,6 +161,7 @@ export function move(original, role, action, seed=1) {
       state.shots[role].push(shot);
       state.last = {role,...shot};
       if (state.shots[role].filter(s => s.result!=='miss').length===17) state.winner = role;
+      else if (result!=='miss') state.turn = role;
       break;
     }
     case 'boxes': {

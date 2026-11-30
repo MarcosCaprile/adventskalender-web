@@ -1,4 +1,4 @@
-import {row,opponent,fleet,shipCells,course,stroke,newRun,sleighWaves,sledStep,sledTickRate} from './rules.mjs';
+import {row,opponent,fleet,shipCells,placeFleetShip,course,stroke,newRun,sleighWaves,sledStep,sledTickRate} from './rules.mjs';
 
 let dispose=()=>{};
 export function disposeGame() {dispose();dispose=()=>{};}
@@ -41,50 +41,65 @@ function four(host,{state,role,hasTurn,ui,send,animate}) {
   host.querySelectorAll('[data-x]').forEach(cell=>cell.onclick=()=>select(Number(cell.dataset.x),false));
   confirm(host,hasTurn&&Number.isInteger(selected),()=>send({type:'drop',column:selected}));
 }
+const shipNames={2:'Zweierschiff',3:'Dreierschiff',4:'Viererschiff',5:'Fünferschiff'};
 function ships(host,ctx) {
-  const {state,role,hasTurn,ui,send,warning}=ctx;
+  const {state,role,hasTurn,ui,send,warning,animate}=ctx;
   const other=opponent(role);
   const placing=hasTurn&&!state.ready[role];
   const draft=ui.draft||[];
   const positioned=state.fleets[role]||draft.map((ship,i)=>shipCells(ship,fleet[i]));
   const own=positioned.flat();
   const pending=draft.length<fleet.length && placing;
-  const target=hasTurn&&state.ready[role]&&state.ready[other];
+  const bothReady=state.ready[role]&&state.ready[other];
+  const target=hasTurn&&bothReady;
+  const last=state.last;
+  const lastSunk=last?.result==='sunk'&&state.sunkShips?.[last.role]?.find(ship=>ship.includes(last.cell));
+  const redraw=()=>ships(host,{...ctx,animate:false});
   const grid=(mine, shots, title)=>'<div class="sea-block"><h2>'+title+'</h2><div class="sea"><span></span>'+row(10,(_,i)=>'<span class="sea-axis">'+letter(i)+'</span>').join('')+row(100,(_,cell)=>{
     const shot=shots.find(value=>value.cell===cell);
     const impact=mine && state.shots[other].at(-1)?.cell===cell;
     const ship=mine && own.includes(cell);
     const pick=!mine&&cell===ui.cell;
-    const className=[shot?.result,impact?'impact':'',ship?'ship':'',pick?'selected':''].filter(Boolean).join(' ');
-    const description=(shot?{hit:'Treffer',miss:'Fehlschuss',sunk:'versenkt'}[shot.result]:ship?'Schiff':'Wasser');
+    const shooter=mine?other:role;
+    const sunk=state.sunkShips?.[shooter]?.find(group=>group.includes(cell));
+    const result=sunk?'sunk':shot?.result;
+    const sinking=animate&&sunk&&sunk===lastSunk&&last.role===shooter;
+    const className=[result,impact?'impact':'',ship?'ship':'',pick?'selected':'',sinking?'sink-now':''].filter(Boolean).join(' ');
+    const description=sunk?(shipNames[sunk.length]||'Schiff')+' vollständig versenkt':
+      shot?{hit:'Treffer',miss:'Fehlschuss',sunk:'versenkt'}[result]:ship?'Schiff':'Wasser';
     return (cell%10===0?'<span class="sea-axis">'+(1+Math.floor(cell/10))+'</span>':'')+'<button class="'+className+'" data-cell="'+cell+'" data-own="'+(mine?1:0)+'" aria-label="'+coord(cell)+
       ', '+description+(impact?', letzter gegnerischer Einschlag':'')+'" aria-pressed="'+pick+'" '+
-      (!(mine?pending:target&&!shot)?' disabled':'')+'>'+(shot?icon[shot.result]:ship?'·':pick?'⌖':'')+'</button>';
+      (!(mine?pending:target&&!shot)?' disabled':'')+'>'+(result?icon[result]:ship?'·':pick?'⌖':'')+'</button>';
   }).join('')+'</div></div>';
   let label='';
-  if(placing) label=pending?'Schiff '+(draft.length+1)+' von 5 · Länge '+fleet[draft.length]:'Deine fünf Schiffe sind gesetzt.';
+  if(placing) label=pending?'Schiff '+(draft.length+1)+' von 5 · Länge '+fleet[draft.length]+'. Lass auch diagonal ein Feld Abstand.':'Deine fünf Schiffe sind gesetzt.';
   else if(!state.ready[role]) label='Deine Mitspielerin stellt zuerst ihre Flotte auf.';
   else if(!state.ready[other]) label='Warte, bis die andere Flotte bereit ist.';
-  else if(state.last?.result) label=coord(state.last.cell)+' · '+{hit:'Treffer',miss:'Wasser',sunk:'Schiff versenkt'}[state.last.result];
+  else if(state.last?.result) {
+    const {cell,result}=last;
+    const answer=result==='sunk'?(shipNames[lastSunk?.length]||'Schiff')+' versenkt':result==='hit'?'Treffer':'Wasser';
+    label=coord(cell)+' · '+answer+
+      (hasTurn&&last.role===role&&result!=='miss'?' · Du darfst noch mal schießen.':'');
+  }
   host.innerHTML='<p class="soft">'+label+'</p>'+(placing?
     '<div class="actions"><button class="secondary" id="rotate" '+(!pending?'disabled':'')+'>'+(ui.vertical?'Senkrecht':'Waagerecht')+
     ' ↻</button><button class="secondary" id="undo" '+(!draft.length?'disabled':'')+'>Letztes zurück</button></div>':'')+
-    '<div class="two-boards">'+(target?grid(false,state.shots[role],'Gegnerisches Wasser'):'')+
-    grid(true,state.shots[other],'Deine Flotte')+(!target&&state.ready[other]&&state.ready[role]?grid(false,state.shots[role],'Gegnerisches Wasser'):'')+'</div>'+
-    (state.ready[role]&&state.ready[other]?'<p class="soft">• Wasser · ✹ Treffer · ✕ versenkt</p>':'');
-  host.querySelector('#rotate')?.addEventListener('click',()=>{ui.vertical=!ui.vertical;ships(host,ctx);});
-  host.querySelector('#undo')?.addEventListener('click',()=>{draft.pop();ships(host,ctx);});
+    '<div class="two-boards">'+(bothReady?grid(false,state.shots[role],'Gegnerisches Wasser'):'')+
+    grid(true,state.shots[other],'Deine Flotte')+'</div>'+
+    (bothReady?'<p class="soft">• Wasser · ✹ Treffer · ✕ versenkt</p>':'');
+  host.querySelector('#rotate')?.addEventListener('click',()=>{ui.vertical=!ui.vertical;redraw();});
+  host.querySelector('#undo')?.addEventListener('click',()=>{draft.pop();redraw();});
   host.querySelectorAll('[data-cell]:not(:disabled)').forEach(button=>{button.onclick=()=>{
     warning('');
     const cell=Number(button.dataset.cell);
     if(button.dataset.own==='1') {
       const ship={x:cell%10,y:Math.floor(cell/10),vertical:!!ui.vertical};
       try {
-        if(shipCells(ship,fleet[draft.length]).some(c=>own.includes(c))) throw new Error('Schiffe dürfen sich nicht überlappen.');
+        placeFleetShip(ship,fleet[draft.length],own);
         ui.draft=[...draft,ship];
       } catch(error) {warning(error.message);return;}
     } else ui.cell=cell;
-    ships(host,ctx);
+    redraw();
   };});
   if(placing) confirm(host,!pending,()=>send({type:'place',ships:draft}),'Flotte abschicken');
   if(target) confirm(host,Number.isInteger(ui.cell),()=>send({type:'fire',cell:ui.cell}),'Schuss abschicken');
